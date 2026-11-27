@@ -16,8 +16,8 @@ RUN mvn clean package -DskipTests
 FROM eclipse-temurin:17-jre-jammy
 WORKDIR /app
 
-# Expose port 8080
-EXPOSE 8080
+# Expose port 8081
+EXPOSE 8081
 
 # Copy the built jar from the build stage
 COPY --from=build /app/target/*.jar app.jar

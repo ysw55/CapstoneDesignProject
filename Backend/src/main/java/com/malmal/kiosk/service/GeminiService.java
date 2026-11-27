@@ -30,6 +30,10 @@ public class GeminiService {
         this.restTemplate = new RestTemplate();
     }
 
+    public boolean isConfigured() {
+        return apiKey != null && !apiKey.isBlank() && !apiKey.equals("YOUR_API_KEY_HERE");
+    }
+
     @SuppressWarnings("unchecked")
     public String getRecommendation(String userMessage) {
         // 1. DB에서 전체 메뉴 조회

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './App.css';
+import { API_BASE_URL } from './config';
 
 function AdminPage() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
@@ -40,7 +41,6 @@ function AdminPage() {
 
   const handleLogin = (e) => {
     e.preventDefault();
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -67,7 +67,6 @@ function AdminPage() {
   };
 
   const fetchMenus = () => {
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/menus`)
       .then(res => {
         if (!res.ok) throw new Error('서버 응답 오류 (502 Bad Gateway 등)');
@@ -99,7 +98,6 @@ function AdminPage() {
   };
 
   const fetchStats = () => {
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/stats`)
       .then(res => {
         if (!res.ok) throw new Error('통계 불러오기 실패');
@@ -114,7 +112,6 @@ function AdminPage() {
   };
 
   const fetchTodayOrders = () => {
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/orders/today`)
       .then(res => res.json())
       .then(data => {
@@ -127,7 +124,6 @@ function AdminPage() {
     const newStock = Math.max(0, parseInt(currentStock, 10) + delta);
     if (newStock === parseInt(currentStock, 10)) return;
 
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/menus/${id}/stock`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -153,7 +149,6 @@ function AdminPage() {
     let parsedStock = parseInt(newStockStr, 10);
     if (isNaN(parsedStock) || parsedStock < 0) parsedStock = 0;
 
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
     fetch(`${API_BASE_URL}/api/admin/menus/${id}/stock`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

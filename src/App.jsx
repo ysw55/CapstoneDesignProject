@@ -1,7 +1,18 @@
 import { useState, useEffect, useRef } from 'react';
 import './App.css';
+import { API_BASE_URL, PAYMENT_MODE, TOSS_CLIENT_KEY } from './config';
 import { numWords, menuAliasesByName, optionOptions } from './data';
 let isPaymentConfirming = false;
+
+// 음성 인식 오류 코드별 안내 문구 (SpeechRecognition onerror 의 event.error)
+const VOICE_ERROR_MESSAGES = {
+  'not-allowed': "마이크 권한이 차단되어 있습니다.\n주소창 왼쪽 아이콘 → 마이크를 '허용'으로 바꾼 뒤 다시 눌러 주세요.",
+  'service-not-allowed': "이 브라우저·주소에서는 음성 인식을 사용할 수 없습니다.\nChrome에서 https 또는 localhost 주소로 접속해 주세요.",
+  'audio-capture': "마이크 장치를 찾을 수 없습니다.\n마이크 연결과 Windows 소리 설정의 입력 장치를 확인해 주세요.",
+  'no-speech': "음성이 감지되지 않았습니다.\n마이크 버튼을 다시 누르고 말씀해 주세요.",
+  'network': "음성 인식 서버에 연결하지 못했습니다.\n인터넷 연결을 확인하고 Chrome 브라우저를 사용해 주세요.",
+  'language-not-supported': "이 브라우저는 한국어 음성 인식을 지원하지 않습니다.\nChrome 브라우저를 사용해 주세요.",
+};
 
 function App() {
   const [isSplashScreen, setIsSplashScreen] = useState(true);
@@ -62,6 +73,8 @@ function App() {
   const [lastProcessingPaymentMethod, setLastProcessingPaymentMethod] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [lastRecognizedText, setLastRecognizedText] = useState("");
+  const [interimText, setInterimText] = useState(""); // 인식 중인 문장 (실시간 표시)
+  const [isSimulatedPayment, setIsSimulatedPayment] = useState(false); // 현금·시연 카드 결제 진행 여부
 
   const [orderType, setOrderType] = useState('매장');
 
@@ -154,7 +167,6 @@ function App() {
   }, []);
   useEffect(() => {
     const fetchMenus = () => {
-      const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
       fetch(`${API_BASE_URL}/api/menus`)
         .then(res => res.json())
         .then(data => {
@@ -223,7 +235,6 @@ function App() {
       setIsSplashScreen(false); // 스플래시 화면 건너뛰기
 
       // 3. 백엔드에 결제 승인 요청 보냄
-      const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
       fetch(`${API_BASE_URL}/api/payments/confirm`, {
         method: 'POST',
         headers: {
@@ -275,6 +286,8 @@ function App() {
 
   const recognitionTimeoutRef = useRef(null);
   const recognitionRef = useRef(null);
+  const micReadyRef = useRef(false); // 마이크 권한·장치 확인 완료 여부
+  const voiceSessionRef = useRef({ gotFinal: false, error: null, manualStop: false });
 
   const totalAmount = cart.reduce((sum, item) => sum + item.price * item.count, 0);
   const cartWithUniqueKey = cart.map(item => ({ ...item, uniqueKey: item.id + "_" + item.optionKey }));
@@ -348,7 +361,6 @@ function App() {
     setAiRecommendations([]);
 
     try {
-      const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
       const response = await fetch(`${API_BASE_URL}/api/ai/recommend`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -356,7 +368,8 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error("서버 응답 오류");
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(`AI 추천 API ${response.status} ${detail.code || ''} ${detail.message || ''}`.trim());
       }
 
       const data = await response.json();
@@ -752,58 +765,121 @@ function App() {
     }
   };
 
-  const startVoiceRecognition = () => {
+  // 마이크 권한·장치를 먼저 확인 (최초 1회). 실패하면 원인을 안내하고 false
+  const ensureMicrophone = async () => {
+    if (micReadyRef.current) return true;
+    if (!window.isSecureContext) {
+      console.error("[음성인식] 보안 연결이 아니라 마이크를 쓸 수 없습니다:", window.location.origin);
+      showToast(`마이크는 https 또는 localhost 주소에서만 사용할 수 있습니다.\n현재 주소: ${window.location.origin}`);
+      return false;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) return true; // 사전 확인 불가 → 인식기 오류 이벤트로 안내
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      micReadyRef.current = true;
+      return true;
+    } catch (err) {
+      console.error("[음성인식] 마이크 접근 실패:", err.name, err.message);
+      const message =
+        err.name === 'NotAllowedError' || err.name === 'SecurityError' ? VOICE_ERROR_MESSAGES['not-allowed']
+        : err.name === 'NotFoundError' || err.name === 'OverconstrainedError' ? VOICE_ERROR_MESSAGES['audio-capture']
+        : err.name === 'NotReadableError' ? "다른 프로그램이 마이크를 사용 중입니다.\n해당 프로그램을 종료한 뒤 다시 눌러 주세요."
+        : `마이크를 사용할 수 없습니다. (${err.name})`;
+      showToast(message);
+      return false;
+    }
+  };
+
+  const stopVoiceRecognition = () => {
+    voiceSessionRef.current.manualStop = true;
+    if (recognitionTimeoutRef.current) clearTimeout(recognitionTimeoutRef.current);
+    try { recognitionRef.current?.stop(); } catch { /* 이미 종료됨 */ }
+    setIsListening(false);
+    setInterimText("");
+  };
+
+  const startVoiceRecognition = async () => {
     if (isListening) {
-      setIsListening(false);
-      if (recognitionRef.current) recognitionRef.current.stop();
-      if (recognitionTimeoutRef.current) clearTimeout(recognitionTimeoutRef.current);
+      stopVoiceRecognition();
       return;
     }
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return showToast("크롬 브라우저를 사용해 주세요.");
+    if (!SpeechRecognition) {
+      console.error("[음성인식] 이 브라우저는 Web Speech API(SpeechRecognition)를 지원하지 않습니다.");
+      showToast("이 브라우저는 음성 인식을 지원하지 않습니다.\nChrome 브라우저로 접속해 주세요.");
+      return;
+    }
+    if (!(await ensureMicrophone())) return;
+
+    // 키오스크 안내 음성(TTS)이 마이크로 다시 들어가지 않도록 중단
+    window.speechSynthesis?.cancel();
 
     if (!recognitionRef.current) {
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.lang = 'ko-KR';
-      // continuous를 false로 변경: 사용자가 말을 멈추면 즉시 인식을 종료하고 결과를 반환하여 반응 속도를 대폭 높임
-      recognitionRef.current.continuous = false;
-      recognitionRef.current.interimResults = false;
+      const recognizer = new SpeechRecognition();
+      recognizer.lang = 'ko-KR';
+      recognizer.continuous = true;      // 말하기 전 침묵에도 대기 유지 (첫 최종 결과가 나오면 직접 stop)
+      recognizer.interimResults = true;  // 말하는 중인 문장을 화면에 실시간 표시
+      recognizer.maxAlternatives = 1;
+      recognitionRef.current = recognizer;
     }
 
     const recognition = recognitionRef.current;
+    const session = { gotFinal: false, error: null, manualStop: false };
+    voiceSessionRef.current = session;
 
     recognition.onstart = () => {
       setIsListening(true);
       setLastRecognizedText("");
-
+      setInterimText("");
+      console.info("[음성인식] 듣기 시작");
       recognitionTimeoutRef.current = setTimeout(() => {
+        console.info("[음성인식] 15초 제한 시간 도달 → 종료");
         recognition.stop();
       }, 15000);
     };
 
-    recognition.onend = () => {
-      setIsListening(false);
-      if (recognitionTimeoutRef.current) clearTimeout(recognitionTimeoutRef.current);
-    };
-
-    recognition.onerror = () => {
-      setIsListening(false);
-      if (recognitionTimeoutRef.current) clearTimeout(recognitionTimeoutRef.current);
-    };
-
     recognition.onresult = (event) => {
-      const lastIdx = event.results.length - 1;
-      const transcript = event.results[lastIdx][0].transcript;
+      let interim = "";
+      let finalText = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalText += transcript;
+        else interim += transcript;
+      }
+      if (interim) setInterimText(interim);
+      if (finalText.trim() && !session.gotFinal) {
+        session.gotFinal = true;
+        console.info("[음성인식] 인식 결과:", finalText.trim());
+        setInterimText("");
+        recognition.stop();
+        processVoiceOrder(finalText.trim());
+      }
+    };
 
-      processVoiceOrder(transcript);
-      recognition.stop();
+    recognition.onerror = (event) => {
+      session.error = event.error;
+      if (event.error === 'aborted') return; // stop()/중복 시작으로 인한 정상 종료
+      console.error("[음성인식] 오류:", event.error, event.message || "");
+      if (event.error === 'not-allowed') micReadyRef.current = false;
+      showToast(VOICE_ERROR_MESSAGES[event.error] || `음성 인식 중 오류가 발생했습니다. (${event.error})`);
+    };
+
+    recognition.onend = () => {
+      if (recognitionTimeoutRef.current) clearTimeout(recognitionTimeoutRef.current);
+      setIsListening(false);
+      setInterimText("");
+      if (!session.gotFinal && !session.error && !session.manualStop) {
+        console.info("[음성인식] 인식된 문장 없이 종료");
+        showToast(VOICE_ERROR_MESSAGES['no-speech']);
+      }
     };
 
     try {
       recognition.start();
     } catch (e) {
-      console.warn("음성 인식이 이미 실행 중입니다.", e);
+      console.warn("[음성인식] 이미 실행 중입니다.", e);
     }
   };
 
@@ -866,66 +942,78 @@ function App() {
   };
 
   const handlePaymentSelection = (method) => {
+    if (totalAmount <= 0) {
+      showToast("결제할 금액이 없습니다.");
+      return;
+    }
     setLastProcessingPaymentMethod(method === "CASH" ? "현금" : "카드");
-    if (method === "CARD") {
-      const clientKey = "test_ck_GjLJoQ1aVZbWyYDyDdalVw6KYe2R";
-      const tossPayments = window.TossPayments ? window.TossPayments(clientKey) : null;
-      if (tossPayments) {
-        if (totalAmount <= 0) {
-          showToast("결제할 금액이 없습니다.");
-          return;
-        }
 
-        // 결제 전 상태를 localStorage에 백업 (리다이렉트 대비)
-        localStorage.setItem("malmal_kiosk_cart", JSON.stringify(cart));
-        localStorage.setItem("malmal_kiosk_orderType", orderType);
-        localStorage.setItem("malmal_kiosk_totalAmount", totalAmount.toString());
-
-        const orderId = `order_${Date.now()}`;
-        const origin = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:5173';
-
-        tossPayments.requestPayment('카드', {
-          amount: Math.round(totalAmount),
-          orderId: orderId,
-          orderName: cart.map(item => item.name).join(', ').substring(0, 80) || '말말카페 음료 결제',
-          successUrl: `${origin}/?payment_success=true`,
-          failUrl: `${origin}/?payment_fail=true`,
-        }).catch((error) => {
-          console.error("토스 결제 에러:", error);
-          showToast(`결제창을 여는데 실패했습니다.\n사유: ${error.message || error.code || '네트워크 혹은 가상 키 인증 오류'}`);
-        });
-      } else {
-        showToast("토스 결제 모듈을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
-      }
-    } else {
+    // 현금 또는 시연용 카드 결제: 처리 화면 → 백엔드 주문 저장 → 영수증 (아래 useEffect)
+    if (method === "CASH" || PAYMENT_MODE === 'demo') {
+      setIsSimulatedPayment(true);
       setActiveModal('PROCESSING');
+      return;
+    }
+
+    // PAYMENT_MODE === 'toss': 토스페이먼츠 테스트 결제창
+    const tossPayments = window.TossPayments ? window.TossPayments(TOSS_CLIENT_KEY) : null;
+    if (tossPayments) {
+      // 결제 전 상태를 localStorage에 백업 (리다이렉트 대비)
+      localStorage.setItem("malmal_kiosk_cart", JSON.stringify(cart));
+      localStorage.setItem("malmal_kiosk_orderType", orderType);
+      localStorage.setItem("malmal_kiosk_totalAmount", totalAmount.toString());
+
+      const orderId = `order_${Date.now()}`;
+      const origin = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:5173';
+
+      tossPayments.requestPayment('카드', {
+        amount: Math.round(totalAmount),
+        orderId: orderId,
+        orderName: cart.map(item => item.name).join(', ').substring(0, 80) || '말말카페 음료 결제',
+        successUrl: `${origin}/?payment_success=true`,
+        failUrl: `${origin}/?payment_fail=true`,
+      }).catch((error) => {
+        console.error("토스 결제 에러:", error);
+        showToast(`결제창을 여는데 실패했습니다.\n사유: ${error.message || error.code || '네트워크 혹은 가상 키 인증 오류'}`);
+      });
+    } else {
+      console.error("[결제] window.TossPayments 없음 — index.html 의 토스 SDK 스크립트 로드 실패");
+      showToast("토스 결제 모듈을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
     }
   };
 
-  // 현금 결제용 5초 자동 승인 시뮬레이션
+  // 현금(5초)·시연용 카드(3초) 결제 시뮬레이션 → 백엔드에 주문 저장 성공 시에만 영수증 표시
+  // (토스 결제창에서 돌아온 승인 처리는 isSimulatedPayment=false 라 여기서 다시 저장하지 않음)
   useEffect(() => {
-    if (activeModal === 'PROCESSING' && lastProcessingPaymentMethod === '현금') {
-      const timer = setTimeout(() => {
-        // 현금 결제 성공 처리: 백엔드에 장바구니 데이터를 보내서 재고 차감 요청
-        const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://malmal-coffee.duckdns.org';
-        fetch(`${API_BASE_URL}/api/payments/cash`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cartItems: cart })
-        }).then(() => {
+    if (activeModal !== 'PROCESSING' || !isSimulatedPayment) return;
+
+    const isCash = lastProcessingPaymentMethod === '현금';
+    const endpoint = isCash ? 'cash' : 'demo-card';
+    const timer = setTimeout(() => {
+      fetch(`${API_BASE_URL}/api/payments/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cartItems: cart })
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.success === false) {
+            throw new Error(data.message || `HTTP ${res.status}`);
+          }
+          console.info(`[결제] ${lastProcessingPaymentMethod} 결제 완료 — 주문 #${data.orderId}, ${data.totalAmount}원`);
           setReceiptTime(new Date().toLocaleString());
           setActiveModal('RECEIPT');
           speakTTS("결제가 완료되었습니다. 이용해 주셔서 감사합니다.");
-        }).catch(err => {
-          console.error("현금 결제 재고 차감 실패", err);
-          setReceiptTime(new Date().toLocaleString());
-          setActiveModal('RECEIPT');
-          speakTTS("결제가 완료되었습니다. 이용해 주셔서 감사합니다.");
-        });
-      }, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [activeModal, lastProcessingPaymentMethod, cart]);
+        })
+        .catch((err) => {
+          console.error(`[결제] ${lastProcessingPaymentMethod} 결제 처리 실패:`, err);
+          showToast(`결제를 완료하지 못했습니다.\n사유: ${err.message === 'Failed to fetch' ? '서버에 연결할 수 없습니다' : err.message}`);
+          setActiveModal('PAYMENT');
+        })
+        .finally(() => setIsSimulatedPayment(false));
+    }, isCash ? 5000 : 3000);
+    return () => clearTimeout(timer);
+  }, [activeModal, isSimulatedPayment, lastProcessingPaymentMethod, cart]);
 
   const closeReceipt = () => {
     setCart([]);
@@ -1160,7 +1248,7 @@ function App() {
           <button onClick={(e) => { e.stopPropagation(); startVoiceRecognition(); }} className={`mic-btn ${isListening ? 'listening' : ''}`} title="음성으로 주문하기">🎤</button>
         </div>
 
-        {isListening && <div style={{ textAlign: 'center', color: '#D32F2F', padding: '10px', fontWeight: 'bold', background: '#ffebee' }}>음성을 듣고 있습니다... (최대 15초)</div>}
+        {isListening && <div style={{ textAlign: 'center', color: '#D32F2F', padding: '10px', fontWeight: 'bold', background: '#ffebee' }}>{interimText ? `"${interimText}"` : "음성을 듣고 있습니다... (최대 15초)"}</div>}
 
         <div className="cart-list">
           {cart.length === 0 ? (
@@ -1269,8 +1357,14 @@ function App() {
           <div className="receipt" style={{ width: '300px', textAlign: 'center' }}>
             <span style={{ fontSize: '3rem', marginBottom: '15px', display: 'block' }}>⏳</span>
             <h2>결제 진행 중</h2>
-            <p style={{ margin: '15px 0', fontSize: '1.1rem' }}>{lastProcessingPaymentMethod} 결제를 처리하고 있습니다.</p>
-            <p style={{ color: '#999', fontSize: '0.9rem' }}>잠시만 기다려 주세요 (5초)</p>
+            <p style={{ margin: '15px 0', fontSize: '1.1rem' }}>
+              {lastProcessingPaymentMethod === '카드' && isSimulatedPayment
+                ? '카드 승인을 요청하고 있습니다.'
+                : `${lastProcessingPaymentMethod} 결제를 처리하고 있습니다.`}
+            </p>
+            <p style={{ color: '#999', fontSize: '0.9rem' }}>
+              {lastProcessingPaymentMethod === '현금' ? '잠시만 기다려 주세요 (5초)' : '잠시만 기다려 주세요'}
+            </p>
           </div>
         </div>
       )}
@@ -1317,7 +1411,7 @@ function App() {
             <div className="wave-bar"></div>
             <div className="wave-bar"></div>
           </div>
-          <div className="listening-text">말말이가 듣고 있습니다...</div>
+          <div className="listening-text">{interimText ? `"${interimText}"` : "말말이가 듣고 있습니다..."}</div>
         </div>
       )}
       {/* [추가한 부분] 커스텀 토스트 메시지 UI */}

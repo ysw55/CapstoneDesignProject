@@ -1,0 +1,21 @@
+# 교내 서버(운영)용 템플릿 — 코드 수정 없이 환경변수만 바꿔서 배포
+# 기본값이 없는 항목은 필수: 빠지면 기동 시 바로 실패
+#   필수: DB_URL, DB_USERNAME, DB_PASSWORD, TOSS_SECRET_KEY, CORS_ALLOWED_ORIGINS
+#   최초 1회: ADMIN_USERNAME, ADMIN_PASSWORD (admin 테이블이 비어 있을 때 계정 생성)
+#   선택: GEMINI_API_KEY(없으면 AI 추천만 실패), SERVER_PORT(기본 8081), DB_MIGRATION_ENABLED(기본 true)
+# 예) DB_URL=jdbc:mysql://<교내DB주소>:3306/malmalcafe?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    show-sql: false
+
+toss:
+  secret:
+    key: ${TOSS_SECRET_KEY}
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}

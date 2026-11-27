@@ -1,0 +1,16 @@
+# SITE_ADDRESS 예시
+#   도메인이 있으면 : malmal.example.ac.kr   → HTTPS 인증서 자동 발급 (80/443 외부 개방 필요)
+#   IP/내부망만이면 : :80                    → HTTP (이 경우 브라우저 마이크는 localhost 외에는 차단됨)
+{$SITE_ADDRESS}
+
+encode gzip
+
+handle /api/* {
+	reverse_proxy backend:8081
+}
+
+handle {
+	root * /usr/share/caddy/html
+	try_files {path} /index.html
+	file_server
+}

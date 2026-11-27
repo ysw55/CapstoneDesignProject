@@ -1,0 +1,25 @@
+# 로컬 개발용 (localhost:3306 / malmalcafe_local)
+# 비밀번호는 여기 적지 않음 → Backend/application-local-secret.yml (gitignore) 또는 환경변수 DB_PASSWORD
+spring:
+  config:
+    import:
+      - optional:file:./application-local-secret.yml          # Backend 폴더에서 실행할 때
+      - optional:file:./Backend/application-local-secret.yml  # 프로젝트 루트에서 실행할 때
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/malmalcafe_local?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+  jpa:
+    show-sql: true
+
+toss:
+  secret:
+    key: ${TOSS_SECRET_KEY:test_sk_mBZ1gQ4YVX911DW1jav2rl2KPoqN}   # 토스 공개 테스트 키 (실결제 안 됨)
+
+app:
+  admin:
+    # 로컬 DB의 admin 테이블이 비어 있을 때만 이 계정을 생성 (개발용)
+    username: ${ADMIN_USERNAME:admin}
+    password: ${ADMIN_PASSWORD:admin1234}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173}
