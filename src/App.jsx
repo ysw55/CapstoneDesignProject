@@ -234,8 +234,12 @@ function App() {
       setActiveModal('PROCESSING');
       setIsSplashScreen(false); // 스플래시 화면 건너뛰기
 
-      // 3. 백엔드에 결제 승인 요청 보냄
-      fetch(`${API_BASE_URL}/api/payments/confirm`, {
+      // 3. 결제 승인 요청 보냄
+      // 기본: 백엔드(API_BASE_URL)의 /api/payments/confirm
+      //   - 로컬: http://localhost:8081, Vercel 배포: API_BASE_URL 을 비우면 같은 도메인의 서버리스 함수(api/payments/confirm.js)
+      //   - 다른 주소로 보내려면 VITE_PAYMENT_CONFIRM_URL 지정
+      const CONFIRM_URL = import.meta.env.VITE_PAYMENT_CONFIRM_URL || `${API_BASE_URL}/api/payments/confirm`;
+      fetch(CONFIRM_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -247,8 +251,18 @@ function App() {
           cartItems: savedCart ? JSON.parse(savedCart) : []
         })
       })
-      .then(res => {
-        if (!res.ok) throw new Error("승인 실패");
+      .then(async res => {
+        if (!res.ok) {
+          // 서버가 돌려준 실제 오류 내용을 함께 보여주기 위해 응답 본문을 읽음
+          let detail = '';
+          try {
+            const body = await res.json();
+            detail = body.message || JSON.stringify(body);
+          } catch (e) {
+            detail = '';
+          }
+          throw new Error(`승인 실패 (HTTP ${res.status}) ${detail}`.trim());
+        }
         return res.json();
       })
       .then(data => {
@@ -267,7 +281,7 @@ function App() {
       .catch(err => {
         console.error("결제 승인 오류:", err);
         isPaymentConfirming = false;
-        showToast("결제 승인에 실패했습니다. 다시 시도해 주세요.");
+        showToast(`결제 승인에 실패했습니다. 다시 시도해 주세요.\n${err.message || ''}`.substring(0, 300));
         setActiveModal('MAIN');
         window.history.replaceState({}, document.title, window.location.pathname);
       });
@@ -956,6 +970,11 @@ function App() {
     }
 
     // PAYMENT_MODE === 'toss': 토스페이먼츠 테스트 결제창
+    // 토스 클라이언트 키(test_ck_...)는 환경변수(VITE_TOSS_CLIENT_KEY)로 설정
+    if (!TOSS_CLIENT_KEY) {
+      showToast("토스 클라이언트 키가 설정되지 않았습니다. (VITE_TOSS_CLIENT_KEY)");
+      return;
+    }
     const tossPayments = window.TossPayments ? window.TossPayments(TOSS_CLIENT_KEY) : null;
     if (tossPayments) {
       // 결제 전 상태를 localStorage에 백업 (리다이렉트 대비)

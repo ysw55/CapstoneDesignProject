@@ -39,3 +39,4 @@ Backend/deploy.tar
 Backend/.env
 Backend/application-local-secret.yml
 application-local-secret.yml
+Backend/data/
