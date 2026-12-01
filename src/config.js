@@ -1,5 +1,5 @@
 // 백엔드 API 주소. 빌드 모드별 .env 파일의 VITE_API_BASE_URL 로 지정
-//   개발(npm run dev)  : .env.development → http://localhost:8081
+//   개발(npm run dev)  : .env.development → 비움 = 같은 출처 /api → Vite 프록시가 백엔드(8081)로 전달
 //   배포(npm run build): .env.production  → 비워 두면 같은 도메인의 /api 로 요청 (리버스 프록시)
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 

@@ -291,7 +291,13 @@ function App() {
       if (savedCart) {
         setCart(JSON.parse(savedCart));
       }
-      showToast("결제가 취소되었거나 실패했습니다.");
+      // 토스가 failUrl 에 붙여 주는 오류 코드·사유 (예: code=REJECT_CARD_COMPANY&message=...)
+      const failCode = params.get('code');
+      const failMessage = params.get('message');
+      console.error("[결제] 토스 결제 실패:", failCode, failMessage);
+      showToast(failCode && failCode !== 'PAY_PROCESS_CANCELED'
+        ? `결제가 실패했습니다.\n[${failCode}] ${failMessage || ''}`.substring(0, 300)
+        : "결제가 취소되었습니다.");
       setActiveModal('MAIN');
       setIsSplashScreen(false);
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -970,7 +976,7 @@ function App() {
     }
 
     // PAYMENT_MODE === 'toss': 토스페이먼츠 테스트 결제창
-    // 토스 클라이언트 키(test_ck_...)는 환경변수(VITE_TOSS_CLIENT_KEY)로 설정
+    // 토스 클라이언트 키(test_ck_... 또는 test_gck_...)는 환경변수(VITE_TOSS_CLIENT_KEY)로 설정
     if (!TOSS_CLIENT_KEY) {
       showToast("토스 클라이언트 키가 설정되지 않았습니다. (VITE_TOSS_CLIENT_KEY)");
       return;

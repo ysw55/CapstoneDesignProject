@@ -40,3 +40,6 @@ Backend/.env
 Backend/application-local-secret.yml
 application-local-secret.yml
 Backend/data/
+
+# 로컬 HTTPS 인증서 (mkcert) — 키 파일 업로드 금지
+*.pem
